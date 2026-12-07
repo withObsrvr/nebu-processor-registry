@@ -49,6 +49,9 @@
             # Set GOTOOLCHAIN to auto to allow version switching
             export GOTOOLCHAIN=auto
 
+            # Set custom prompt
+            export PS1='\n\[\033[1;35m\][nebu-processor-registry]\[\033[0m\] \[\033[1;32m\]\w\[\033[0m\] \$ '
+
             # Create a virtual environment for Python packages if it doesn't exist
             if [ ! -d .venv ]; then
               python -m venv .venv
