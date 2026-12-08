@@ -49,6 +49,10 @@ docs:
     # Basic usage - process a ledger range
     token-transfer --start-ledger 60200000 --end-ledger 60200100
 
+    # Optional faster path for ledgers containing CAP-67 unified events
+    # Requires Stellar Core EMIT_CLASSIC_EVENTS=true and BACKFILL_STELLAR_ASSET_EVENTS=true
+    token-transfer --unified-events --start-ledger 60200000 --end-ledger 60200100
+
     # Pipe from nebu fetch
     nebu fetch 60200000 60200100 | token-transfer
 
@@ -310,6 +314,7 @@ docs:
     | `--end-ledger` | Ending ledger sequence | Latest (streaming) |
     | `--rpc-url` | Stellar RPC endpoint URL | Public RPC |
     | `--network` | Network passphrase | Mainnet |
+    | `--unified-events` | Read CAP-67 unified events directly; only use with ledgers produced with the required Stellar Core settings | false |
     | `-q, --quiet` | Suppress startup banner | false |
 
     **Environment Variables:**
