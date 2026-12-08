@@ -1,7 +1,7 @@
 processor:
   name: postgres-sink
   type: sink
-  description: Store events in PostgreSQL with JSONB schema and automatic TOID generation
+  description: Store events in PostgreSQL with JSONB schema and event identity keys
   version: 1.0.0
   language: Go
   license: MIT
@@ -51,13 +51,14 @@ docs:
   extended_description: |
     PostgreSQL Sink Processor
 
-    Stores nebu events in PostgreSQL using flexible JSONB schema with automatic TOID
-    (Total Order ID) generation for idempotent inserts. Provides batched writes for
+    Stores nebu events in PostgreSQL using flexible JSONB schema with event_id-based
+    idempotent inserts. Retains TOID as an ordering value. Provides batched writes for
     high performance and automatic table creation with optimized indexes.
 
     **What it does:**
     - Reads JSON events from stdin
-    - Generates TOIDs for unique event identification
+    - Uses source event_id values for event identity and TOID for ordering
+    - Falls back to TOID for older events without event_id
     - Batches events for efficient bulk inserts
     - Creates tables and indexes automatically
     - Supports upsert semantics (ignore or update on conflict)
@@ -66,7 +67,8 @@ docs:
     **Table Schema:**
     ```sql
     CREATE TABLE events (
-      id BIGINT PRIMARY KEY,              -- TOID (Total Order ID)
+      id BIGINT,                           -- TOID (operation order; may repeat)
+      event_id TEXT PRIMARY KEY,           -- identity of one emitted event
       event_type TEXT,                     -- Extracted event type
       data JSONB NOT NULL,                 -- Full event data
       created_at TIMESTAMPTZ DEFAULT NOW() -- Insert timestamp
@@ -79,15 +81,15 @@ docs:
     ```
 
     **TOID Generation:**
-    TOIDs (Total Order IDs) are SEP-35 compliant unique identifiers combining:
+    TOIDs (Total Order IDs) are SEP-35 compliant ordering identifiers combining:
     - Ledger sequence
     - Transaction index
     - Operation index
 
     This provides:
-    - Guaranteed uniqueness per operation
+    - An ordering position for the operation
     - Natural sort order (chronological)
-    - Idempotent inserts (same event = same TOID)
+    `event_id` is the row key because multiple emitted events may share a TOID.
 
     **Event Type Extraction:**
     Automatically detects event type from multiple formats:
@@ -114,14 +116,14 @@ docs:
     **Conflict Modes:**
 
     **ignore** (default):
-    - Silently skip duplicate TOIDs
+    - Silently skip duplicate event identities
     - Best for: Backfilling, re-running pipelines
-    - Behavior: `ON CONFLICT (id) DO NOTHING`
+    - Behavior: `ON CONFLICT (event_id) DO NOTHING`
 
     **update**:
-    - Overwrite existing events with same TOID
+    - Overwrite existing events with same event_id
     - Best for: Mutable data, corrections
-    - Behavior: `ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data`
+    - Behavior: `ON CONFLICT (event_id) DO UPDATE SET data = EXCLUDED.data`
 
     **Batching:**
     - Events are buffered up to `--batch-size`
@@ -236,7 +238,7 @@ docs:
     - Requires PostgreSQL 9.4+ (for JSONB)
     - No automatic table partitioning (add manually for massive datasets)
     - No built-in compression (use PostgreSQL extensions)
-    - TOID generation requires `meta` field with ledger/tx/op indexes
+    - TOID ordering requires `meta` fields with ledger/transaction/operation indexes; older sources can supply an explicit TOID
 
     **Dependencies:**
     - PostgreSQL 9.4+ (JSONB support)
