@@ -3,6 +3,7 @@ package token_transfer
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 
 	"github.com/stellar/go-stellar-sdk/asset"
@@ -114,7 +115,7 @@ func convertMuxedInfo(info *token_transfer.MuxedInfo) *ttpb.MuxedInfo {
 // decimal places of false precision are worse than none, because the proto
 // comment tells consumers to prefer closed_at over closed_at_unix for exactly
 // the ordering CAP-88 breaks.
-func convertEvent(sdkEvent *token_transfer.TokenTransferEvent, inSuccessfulTx bool, closeTimeMs int64) *ttpb.TokenTransferEvent {
+func convertEvent(sdkEvent *token_transfer.TokenTransferEvent, inSuccessfulTx bool, closeTimeMs int64, networkID string, eventIndex uint32) *ttpb.TokenTransferEvent {
 	if sdkEvent == nil || sdkEvent.Meta == nil {
 		return nil
 	}
@@ -142,7 +143,9 @@ func convertEvent(sdkEvent *token_transfer.TokenTransferEvent, inSuccessfulTx bo
 		ContractAddress:     sdkEvent.Meta.ContractAddress,
 		ToMuxedInfo:         convertMuxedInfo(sdkEvent.Meta.ToMuxedInfo),
 		InSuccessfulTx:      inSuccessfulTx,
+		EventIndex:          eventIndex,
 	}
+	meta.EventId = fmt.Sprintf("%s:%d:%s:%d", networkID, meta.LedgerSequence, meta.TxHash, eventIndex)
 
 	// Create our proto event
 	pbEvent := &ttpb.TokenTransferEvent{
@@ -250,6 +253,9 @@ func (o *Origin) ProcessLedger(ctx context.Context, ledger xdr.LedgerCloseMeta) 
 	}
 
 	// Convert SDK events to our proto events with InSuccessfulTx field
+	networkID := sha256.Sum256([]byte(o.passphrase))
+	networkIDHex := fmt.Sprintf("%x", networkID[:])
+	eventIndexes := make(map[string]uint32)
 	for _, sdkEvent := range sdkEvents {
 		successful := true // Default to true
 		if sdkEvent.Meta != nil {
@@ -258,7 +264,12 @@ func (o *Origin) ProcessLedger(ctx context.Context, ledger xdr.LedgerCloseMeta) 
 			}
 		}
 
-		pbEvent := convertEvent(sdkEvent, successful, closeTimeMs)
+		var eventIndex uint32
+		if sdkEvent != nil && sdkEvent.Meta != nil {
+			eventIndex = eventIndexes[sdkEvent.Meta.TxHash]
+			eventIndexes[sdkEvent.Meta.TxHash] = eventIndex + 1
+		}
+		pbEvent := convertEvent(sdkEvent, successful, closeTimeMs, networkIDHex, eventIndex)
 		if pbEvent == nil {
 			continue
 		}

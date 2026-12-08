@@ -49,6 +49,10 @@ message EventMeta {
   // this field preserves the distinction between absent and zero.
   optional uint32 operation_index_value = 9;
   MuxedInfo to_muxed_info = 10;
+  // Zero-based position among this transaction's emitted token-transfer events.
+  uint32 event_index = 11;
+  // Stable network-scoped event identity: network ID, ledger, transaction hash, event_index.
+  string event_id = 12;
 }
 
 // MuxedInfo is the CAP-67 destination routing information emitted by the

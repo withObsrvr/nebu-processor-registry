@@ -24,6 +24,7 @@ This document defines the JSON output schema for the token-transfer origin proce
 ### Fidelity additions (2026-11-15)
 - Added SDK-compatible muxed destination metadata: `to_muxed_info.id`, `text`, or `hash`.
 - Added `operation_index_value` to preserve the distinction between an absent operation index and zero.
+- Added `event_index` and network-scoped `event_id`. `event_index` is the zero-based position in the transaction's emitted token-transfer stream; `event_id` combines Stellar network ID, ledger, transaction hash, and that position.
 - Added `asset.type` in HTTP JSON (`native` or `issued`).
 - Existing `operation_index` and flattened asset fields remain for compatibility.
 

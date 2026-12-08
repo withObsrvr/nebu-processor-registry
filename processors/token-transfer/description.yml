@@ -118,6 +118,8 @@ docs:
     |-------|------|-------------|
     | `ledgerSequence` | uint32 | Ledger number for ordering |
     | `txHash` | string | Transaction identifier (hex-encoded) |
+    | `eventId` | string | Stable identity scoped by network, ledger, transaction hash, and event position |
+    | `eventIndex` | uint32 | Zero-based position among emitted events in this transaction |
     | `transactionIndex` | uint32 | Position of transaction within ledger |
     | `operationIndex` | uint32 | Position of operation within transaction (null for tx-level events) |
     | `operationIndexValue` | uint32? | Presence-preserving SDK operation index |
@@ -130,7 +132,8 @@ docs:
     ## Proto Schema
 
     The protobuf output retains the legacy flattened asset fields for compatibility
-    and adds `asset_type`, `to_muxed_info`, and `operation_index_value` so SDK
+    and adds `asset_type`, `to_muxed_info`, `operation_index_value`, and stable
+    event identity fields so SDK
     metadata is not lost. The HTTP JSON output exposes the same information.
 
     ```protobuf
