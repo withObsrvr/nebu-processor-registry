@@ -25,9 +25,21 @@ type Origin struct {
 // NewOrigin creates a new token transfer origin processor.
 // The passphrase should be the network passphrase (e.g., network.PublicNetworkPassphrase).
 func NewOrigin(passphrase string) *Origin {
+	return NewOriginWithUnifiedEvents(passphrase, false)
+}
+
+// NewOriginWithUnifiedEvents creates an origin processor using Stellar's
+// unified-events stream when enabled. The input ledgers must contain that
+// stream; otherwise the SDK can return no events. Leave it disabled for
+// general-purpose ledger processing.
+func NewOriginWithUnifiedEvents(passphrase string, unifiedEvents bool) *Origin {
+	eventsProc := token_transfer.NewEventsProcessor(passphrase)
+	if unifiedEvents {
+		eventsProc = token_transfer.NewEventsProcessorForUnifiedEvents(passphrase)
+	}
 	return &Origin{
 		passphrase: passphrase,
-		eventsProc: token_transfer.NewEventsProcessor(passphrase),
+		eventsProc: eventsProc,
 		emitter:    processor.NewEmitter[*ttpb.TokenTransferEvent](1024),
 	}
 }
