@@ -126,6 +126,8 @@ type Event struct {
 	ClosedAtUnix     int64             `json:"closed_at_unix"`
 	ClosedAt         string            `json:"closed_at,omitempty"`
 	TxHash           string            `json:"tx_hash"`
+	EventID          string            `json:"event_id"`
+	EventIndex       uint32            `json:"event_index"`
 	TransactionIndex uint32            `json:"transaction_index"`
 	OperationIndex   *uint32           `json:"operation_index,omitempty"`
 	ContractAddress  string            `json:"contract_address,omitempty"`
@@ -144,6 +146,8 @@ func simplifyEvent(ev *ttpb.TokenTransferEvent) Event {
 		ClosedAtUnix:     ev.Meta.ClosedAtUnix,
 		ClosedAt:         ev.Meta.ClosedAt,
 		TxHash:           ev.Meta.TxHash,
+		EventID:          ev.Meta.EventId,
+		EventIndex:       ev.Meta.EventIndex,
 		TransactionIndex: ev.Meta.TransactionIndex,
 		ContractAddress:  ev.Meta.ContractAddress,
 		InSuccessfulTx:   ev.Meta.InSuccessfulTx,

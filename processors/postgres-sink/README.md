@@ -5,7 +5,7 @@ Store nebu events in PostgreSQL with JSONB schema and automatic idempotency.
 ## Features
 
 - **JSONB Storage**: Flexible schema that works with any processor output
-- **TOID-based Idempotency**: Automatic deduplication using Stellar's Total Order IDs (SEP-35)
+- **Event-identity idempotency**: Deduplicates by each record's stable `event_id`; retains TOID for ordering
 - **Batched COPY**: 100x faster than row-by-row inserts
 - **Production Ready**: Connection pooling, retry logic, graceful shutdown
 - **Auto-Schema**: Creates tables and indexes automatically
@@ -90,7 +90,8 @@ postgres-sink automatically creates this table:
 
 ```sql
 CREATE TABLE events (
-    id BIGINT PRIMARY KEY,           -- TOID (deterministic, unique per event)
+    id BIGINT,                       -- TOID (operation ordering; can repeat)
+    event_id TEXT PRIMARY KEY,       -- Stable identity for this emitted event
     event_type TEXT,                 -- Auto-detected from "type" field or protobuf oneof
     data JSONB NOT NULL,             -- Full event JSON
     created_at TIMESTAMPTZ DEFAULT NOW()
@@ -101,6 +102,15 @@ CREATE INDEX idx_events_data ON events USING GIN (data);
 CREATE INDEX idx_events_event_type ON events (event_type) WHERE event_type IS NOT NULL;
 CREATE INDEX idx_events_created_at ON events (created_at);
 ```
+
+The sink uses `event_id` when the source provides one. TOID identifies an
+operation, so multiple events from one operation can share it. For older
+processors without `event_id`, the sink falls back to TOID for compatibility;
+those processors cannot distinguish multiple events from the same operation.
+Add a source-position `event_id` to retain all such events. On first startup
+against an older sink table, the sink adds `event_id`, backfills existing rows
+as `toid:<old id>`, and changes the primary key to `event_id`; old `id` values
+remain available for ordering and existing queries.
 
 ### Event Type Detection
 
@@ -244,18 +254,19 @@ ORDER BY created_at DESC;
 
 ## Idempotency
 
-postgres-sink uses **TOIDs (Total Order IDs)** for idempotent inserts. TOIDs are deterministic IDs calculated from:
-- Ledger sequence number
-- Transaction index
-- Operation index
+postgres-sink keys rows by **`event_id`**. Sources should provide a stable
+identity based on their event's source position. TOID remains available in
+`id` as an operation-level ordering value; several events can share one TOID.
+When older sources omit `event_id`, the sink derives a fallback from TOID and
+the JSON payload.
 
 This means:
 - ✅ **Restart safe**: Re-processing the same ledgers won't create duplicates
-- ✅ **SEP-35 compliant**: Compatible with Stellar Horizon's ID format
-- ✅ **Unique per event**: Each operation gets a globally unique ID
+- ✅ **TOID ordering**: Compatible with Stellar's SEP-35 operation ordering
+- ✅ **Distinct events**: Events sharing one operation can have distinct IDs
 
 ```sql
--- Check for duplicates (should be 0)
+-- Operations that emitted multiple rows appear more than once here.
 SELECT id, COUNT(*)
 FROM events
 GROUP BY id

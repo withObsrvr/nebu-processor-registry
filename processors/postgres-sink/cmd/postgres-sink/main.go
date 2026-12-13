@@ -1,7 +1,7 @@
 // Package main provides a standalone CLI for the postgres-sink processor.
 //
 // postgres-sink stores nebu events in PostgreSQL using JSONB for flexible schema.
-// It provides automatic TOID generation for idempotency and batched COPY for performance.
+// It uses per-event identities for idempotency, TOIDs for ordering, and batches inserts for performance.
 package main
 
 import (
@@ -63,7 +63,8 @@ var (
 )
 
 type batchEvent struct {
-	id             int64
+	id             int64 // TOID is an ordering key and may repeat for events in one operation.
+	eventID        string
 	eventType      *string
 	ledgerSequence *int64
 	data           []byte
@@ -171,7 +172,11 @@ func processEvent(event map[string]interface{}) error {
 		}
 	}
 
-	// Generate or extract TOID
+	// Extract an event identity when the source provides one. TOID remains a
+	// useful ordering key, but it identifies an operation, not each event.
+	eventID := extractEventID(event)
+
+	// Generate or extract TOID for ordering.
 	var id int64
 	var err error
 
@@ -218,11 +223,18 @@ func processEvent(event map[string]interface{}) error {
 	if err != nil {
 		return fmt.Errorf("failed to marshal event: %w", err)
 	}
+	if eventID == "" {
+		// Preserve the pre-event_id idempotency key for older processors. They
+		// cannot distinguish multiple identical events at one TOID; new sources
+		// should emit a source-position event_id for that case.
+		eventID = fmt.Sprintf("toid:%d", id)
+	}
 
 	// Add to batch (synchronized)
 	batchMu.Lock()
 	batch = append(batch, batchEvent{
 		id:             id,
+		eventID:        eventID,
 		eventType:      eventType,
 		ledgerSequence: ledgerSeq,
 		data:           data,
@@ -245,6 +257,22 @@ func processEvent(event map[string]interface{}) error {
 	batchMu.Unlock()
 
 	return nil
+}
+
+func extractEventID(event map[string]interface{}) string {
+	if value, ok := event["event_id"].(string); ok && value != "" {
+		return value
+	}
+	meta, ok := event["meta"].(map[string]interface{})
+	if !ok {
+		return ""
+	}
+	for _, key := range []string{"event_id", "eventId"} {
+		if value, ok := meta[key].(string); ok && value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 // extractLedgerSequence extracts the ledger sequence number from an event.
@@ -378,7 +406,8 @@ func ensureTable() error {
 
 	query := fmt.Sprintf(`
 		CREATE TABLE IF NOT EXISTS %s (
-			id BIGINT PRIMARY KEY,
+			id BIGINT,
+			event_id TEXT PRIMARY KEY,
 			event_type TEXT,
 			ledger_sequence BIGINT,
 			data JSONB NOT NULL,
@@ -388,6 +417,39 @@ func ensureTable() error {
 
 	if _, err := db.ExecContext(ctx, query); err != nil {
 		return fmt.Errorf("failed to create table: %w", err)
+	}
+
+	// Upgrade the legacy TOID-primary-key table in place. Existing rows receive
+	// a deterministic legacy identity and their old id remains available as TOID.
+	// The id column is retained for query compatibility but is no longer unique.
+	if _, err := db.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s ADD COLUMN IF NOT EXISTS event_id TEXT`, quotedTable)); err != nil {
+		return fmt.Errorf("failed to add event_id column: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET event_id = 'toid:' || id::text WHERE event_id IS NULL`, quotedTable)); err != nil {
+		return fmt.Errorf("failed to backfill legacy event identities: %w", err)
+	}
+	var primaryKeyName, primaryKeyDefinition string
+	err := db.QueryRowContext(ctx, `
+		SELECT conname, pg_get_constraintdef(oid)
+		FROM pg_constraint WHERE conrelid = $1::regclass AND contype = 'p'
+	`, tableName).Scan(&primaryKeyName, &primaryKeyDefinition)
+	if err != nil && err != sql.ErrNoRows {
+		return fmt.Errorf("failed to inspect table primary key: %w", err)
+	}
+	if err == nil && primaryKeyDefinition != "PRIMARY KEY (event_id)" {
+		if _, err := db.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s DROP CONSTRAINT %s`, quotedTable, pq.QuoteIdentifier(primaryKeyName))); err != nil {
+			return fmt.Errorf("failed to replace TOID primary key: %w", err)
+		}
+		primaryKeyName = ""
+	}
+	if _, err := db.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s ALTER COLUMN event_id SET NOT NULL`, quotedTable)); err != nil {
+		return fmt.Errorf("failed to require event identity: %w", err)
+	}
+	if primaryKeyName == "" {
+		constraintName := safeIndexName(tableName, "event_id_pkey")
+		if _, err := db.ExecContext(ctx, fmt.Sprintf(`ALTER TABLE %s ADD CONSTRAINT %s PRIMARY KEY (event_id)`, quotedTable, pq.QuoteIdentifier(constraintName))); err != nil {
+			return fmt.Errorf("failed to migrate table to event identity key: %w", err)
+		}
 	}
 
 	// Add ledger_sequence column to existing tables that don't have it
@@ -468,7 +530,7 @@ func flushBatchOnce() error {
 	defer stmt.Close()
 
 	for _, evt := range batch {
-		_, err := stmt.ExecContext(ctx, evt.id, evt.eventType, evt.ledgerSequence, evt.data)
+		_, err := stmt.ExecContext(ctx, evt.eventID, evt.id, evt.eventType, evt.ledgerSequence, evt.data)
 		if err != nil {
 			return fmt.Errorf("failed to insert event: %w", err)
 		}
@@ -487,14 +549,14 @@ func flushBatchOnce() error {
 // getUpsertQuery returns the appropriate INSERT query based on conflict mode
 func getUpsertQuery() string {
 	base := fmt.Sprintf(`
-		INSERT INTO %s (id, event_type, ledger_sequence, data)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO %s (event_id, id, event_type, ledger_sequence, data)
+		VALUES ($1, $2, $3, $4, $5)
 	`, quotedTable)
 
 	switch conflictMode {
 	case "update":
 		return base + `
-			ON CONFLICT (id) DO UPDATE SET
+			ON CONFLICT (event_id) DO UPDATE SET
 				event_type = EXCLUDED.event_type,
 				ledger_sequence = EXCLUDED.ledger_sequence,
 				data = EXCLUDED.data,
@@ -502,7 +564,7 @@ func getUpsertQuery() string {
 		`
 	case "update-if-newer":
 		return base + fmt.Sprintf(`
-			ON CONFLICT (id) DO UPDATE SET
+			ON CONFLICT (event_id) DO UPDATE SET
 				event_type = EXCLUDED.event_type,
 				ledger_sequence = EXCLUDED.ledger_sequence,
 				data = EXCLUDED.data,
@@ -513,7 +575,7 @@ func getUpsertQuery() string {
 	case "ignore":
 		fallthrough
 	default:
-		return base + ` ON CONFLICT (id) DO NOTHING`
+		return base + ` ON CONFLICT (event_id) DO NOTHING`
 	}
 }
 
