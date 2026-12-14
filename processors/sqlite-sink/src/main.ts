@@ -16,6 +16,8 @@
 import { Database } from "bun:sqlite";
 import { createInterface } from "node:readline";
 import process from "node:process";
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 const NAME = "sqlite-sink";
 const VERSION = "0.1.0";
@@ -140,11 +142,31 @@ function parseArgs(argv: string[]): Config {
 
 const cfg = parseArgs(process.argv.slice(2));
 
+function readDelivery() {
+  const path = process.env.FLOWCTL_DELIVERY_RECEIPT;
+  if (!path) return undefined;
+  const runID = process.env.FLOWCTL_DELIVERY_RUN_ID;
+  const componentID = process.env.FLOWCTL_COMPONENT_ID;
+  const stream = process.env.FLOWCTL_DELIVERY_STREAM;
+  const from = Number(process.env.FLOWCTL_DELIVERY_FROM);
+  const through = Number(process.env.FLOWCTL_DELIVERY_THROUGH);
+  if (!runID || !componentID || !stream || !Number.isSafeInteger(from) ||
+      !Number.isSafeInteger(through) || from < 1 || through < from) {
+    throw new Error("invalid Flowctl delivery environment");
+  }
+  return { path, receipt: {
+    _schema: "flowctl.delivery.v1", kind: "sink_committed",
+    run_id: runID, component_id: componentID, stream, from, through,
+  } };
+}
+
+const delivery = readDelivery();
+let interrupted = false;
 let db: Database;
 try {
   db = new Database(cfg.db, { create: true });
   db.exec("PRAGMA journal_mode = WAL;");
-  db.exec("PRAGMA synchronous = NORMAL;");
+  db.exec(delivery ? "PRAGMA synchronous = FULL;" : "PRAGMA synchronous = NORMAL;");
   db.exec(`
     CREATE TABLE IF NOT EXISTS "${cfg.table}" (
       id              INTEGER PRIMARY KEY,
@@ -166,10 +188,19 @@ const insert = db.prepare(
   `INSERT INTO "${cfg.table}" (schema, nebu_version, ledger_sequence, tx_hash, event) VALUES (?, ?, ?, ?, ?)`,
 );
 
+const claim = delivery ? (() => {
+  db.exec(`CREATE TABLE IF NOT EXISTS "__nebu_delivery_keys" (
+    destination TEXT NOT NULL, stream TEXT NOT NULL, event_id TEXT NOT NULL,
+    PRIMARY KEY (destination, stream, event_id)
+  );`);
+  return db.prepare("INSERT INTO __nebu_delivery_keys VALUES (?, ?, ?) ON CONFLICT DO NOTHING");
+})() : undefined;
+
 type NebuEvent = {
+  event_id?: unknown;
   _schema?: unknown;
   _nebu_version?: unknown;
-  meta?: { ledgerSequence?: unknown; txHash?: unknown };
+  meta?: { ledgerSequence?: unknown; txHash?: unknown; eventId?: unknown };
 };
 
 let eventsWritten = 0;
@@ -180,7 +211,17 @@ const MALFORMED_WARN_LIMIT = 5;
 let batch: Array<{ event: NebuEvent; raw: string }> = [];
 
 const insertBatch = db.transaction((rows: typeof batch) => {
+  let inserted = 0;
   for (const { event, raw } of rows) {
+    if (delivery && claim) {
+      const id = event.event_id ?? event.meta?.eventId;
+      const ledger = event.meta?.ledgerSequence;
+      if (typeof id !== "string" || id.length === 0 || typeof ledger !== "number" ||
+          !Number.isSafeInteger(ledger) || ledger < delivery.receipt.from || ledger > delivery.receipt.through) {
+        throw new Error("delivery event lacks a stable event ID or is outside the assigned range");
+      }
+      if (claim.run(cfg.table, delivery.receipt.stream, id).changes === 0) continue;
+    }
     insert.run(
       typeof event._schema === "string" ? event._schema : null,
       typeof event._nebu_version === "string" ? event._nebu_version : null,
@@ -188,7 +229,9 @@ const insertBatch = db.transaction((rows: typeof batch) => {
       typeof event.meta?.txHash === "string" ? event.meta.txHash : null,
       raw,
     );
+    inserted++;
   }
+  return inserted;
 });
 
 // bun:sqlite is synchronous, so a flush cannot race the read loop or the
@@ -198,8 +241,7 @@ function flush(): void {
   const rows = batch;
   batch = [];
   try {
-    insertBatch(rows);
-    eventsWritten += rows.length;
+    eventsWritten += insertBatch(rows);
     transactions++;
   } catch (err) {
     // Contract: an unrecoverable error is fatal — nonzero exit with a
@@ -226,6 +268,7 @@ const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 // flushes and closes cleanly.
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
+    interrupted = true;
     rl.close();
     process.stdin.destroy();
   });
@@ -240,12 +283,16 @@ for await (const line of rl) {
   try {
     event = JSON.parse(trimmed);
   } catch {
+    if (delivery) throw new Error("malformed JSON in delivery input");
     // Contract: streams never throw. Warn (bounded) and keep going.
     malformedLines++;
     if (malformedLines <= MALFORMED_WARN_LIMIT) {
       process.stderr.write(`${NAME}: warning: skipping malformed JSON line\n`);
     }
     continue;
+  }
+  if (delivery && (!event || typeof event !== "object" || Array.isArray(event))) {
+    throw new Error("delivery input must contain JSON objects");
   }
   batch.push({ event, raw: trimmed });
   if (batch.length >= cfg.batchSize) flush();
@@ -254,5 +301,16 @@ for await (const line of rl) {
 clearInterval(timer);
 flush();
 db.close();
+if (delivery) {
+  if (interrupted) process.exit(130);
+  const tempDir = mkdtempSync(join(dirname(delivery.path), ".delivery-"));
+  try {
+    const temp = join(tempDir, "receipt.json");
+    writeFileSync(temp, JSON.stringify(delivery.receipt), { mode: 0o600 });
+    renameSync(temp, delivery.path);
+  } finally {
+    rmSync(tempDir, { recursive: true });
+  }
+}
 summary();
 process.exit(0);
