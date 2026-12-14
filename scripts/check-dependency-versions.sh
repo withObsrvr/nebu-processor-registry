@@ -10,6 +10,11 @@ for mod in processors/*/go.mod; do
     sdk_version="$(awk '$1 == "github.com/stellar/go-stellar-sdk" { print $2 } $1 == "require" && $2 == "github.com/stellar/go-stellar-sdk" { print $3 }' "$mod")"
     nebu_version="$(awk '$1 == "github.com/withObsrvr/nebu" { print $2 } $1 == "require" && $2 == "github.com/withObsrvr/nebu" { print $3 }' "$mod")"
 
+    # This launcher embeds a jq library and uses only the Go standard library.
+    if [[ "$processor" == jq-issued-asset && -z "$sdk_version" && -z "$nebu_version" ]]; then
+        continue
+    fi
+
     if [[ "$sdk_version" != "$expected_sdk" ]]; then
         echo "ERROR: $processor uses go-stellar-sdk ${sdk_version:-<missing>}; expected $expected_sdk" >&2
         failed=1

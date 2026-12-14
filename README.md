@@ -44,6 +44,10 @@ go install ./cmd/<processor-name>
 
 **Note:** cloning this registry repo alone does not install the `nebu` CLI.
 
+## Examples
+
+- [Filter Nebu transfers with a jq module](processors/jq-issued-asset/README.md) using the module directly or as a Flowctl stdio stage.
+
 ## Claude Code Skills for Processor Development
 
 This repository also hosts Claude Code skills to help you build processors interactively.

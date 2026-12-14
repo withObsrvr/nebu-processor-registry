@@ -1,0 +1,21 @@
+processor:
+  name: jq-issued-asset
+  type: transform
+  description: Filter Nebu token transfers by issued asset code and issuer with a bundled jq module
+  version: 0.1.0
+  language: Go
+  license: MIT
+  maintainers:
+    - withObsrvr
+
+repo:
+  github: withObsrvr/nebu-processor-registry
+  ref: main
+
+docs:
+  quick_start: |
+    # Install jq first, then install the processor.
+    nebu install jq-issued-asset
+    jq-issued-asset --help
+  examples: |
+    jq-issued-asset --code "$ASSET_CODE" --issuer "$ASSET_ISSUER" < transfers.ndjson
