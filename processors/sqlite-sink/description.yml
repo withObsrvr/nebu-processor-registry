@@ -2,7 +2,7 @@ processor:
   name: sqlite-sink
   type: sink
   description: Write nebu events to a local SQLite database
-  version: 0.1.0
+  version: 0.1.1
   language: TypeScript
   license: MIT
   maintainers:

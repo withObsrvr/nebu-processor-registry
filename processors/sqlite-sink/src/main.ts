@@ -20,7 +20,7 @@ import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const NAME = "sqlite-sink";
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
 
 const DESCRIBE_ENVELOPE = {
   name: NAME,
