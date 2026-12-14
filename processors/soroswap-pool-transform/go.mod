@@ -5,7 +5,7 @@ go 1.26.0
 toolchain go1.26.10
 
 require (
-	github.com/withObsrvr/nebu v0.8.0
+	github.com/withObsrvr/nebu v0.8.1
 	golang.org/x/term v0.48.0
 )
 
