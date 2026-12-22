@@ -64,12 +64,7 @@ func filterByAsset(event map[string]interface{}) map[string]interface{} {
 			continue
 		}
 
-		asset, ok := nested["asset"].(map[string]interface{})
-		if !ok {
-			continue
-		}
-
-		if matchesAsset(asset, codeSet) {
+		if matchesAsset(nested, codeSet) {
 			return event
 		}
 	}
@@ -77,46 +72,87 @@ func filterByAsset(event map[string]interface{}) map[string]interface{} {
 	return nil
 }
 
-func matchesAsset(asset map[string]interface{}, codeSet map[string]bool) bool {
-	// Check for native XLM
+// assetInfo is the asset identity carried by an event, independent of which
+// wire shape it arrived in.
+type assetInfo struct {
+	code   string
+	issuer string
+	native bool
+}
+
+// matchesAsset reports whether an event payload (the value under "transfer",
+// "mint", ...) carries an asset selected by the configured flags.
+func matchesAsset(payload map[string]interface{}, codeSet map[string]bool) bool {
+	asset, ok := extractAsset(payload)
+	if !ok {
+		return false
+	}
+
+	// --native takes precedence over --code and --issuer
 	if nativeOnly {
-		if native, ok := asset["native"].(map[string]interface{}); ok && native != nil {
+		return asset.native
+	}
+
+	if !codeSet[asset.code] {
+		return false
+	}
+
+	return assetIssuer == "" || asset.issuer == assetIssuer
+}
+
+// extractAsset reads the asset from an event payload. Current token-transfer
+// output carries flat assetCode/assetIssuer/assetType fields; the older shape
+// nests them under "asset".
+func extractAsset(payload map[string]interface{}) (assetInfo, bool) {
+	if code, ok := payload["assetCode"].(string); ok {
+		issuer, hasIssuer := payload["assetIssuer"].(string)
+		native := false
+		if assetType, _ := payload["assetType"].(string); assetType != "" {
+			native = assetType == "native"
+		} else {
+			// Flat output from before assetType was added: native XLM is the
+			// only asset emitted with an empty issuer. The code alone is not
+			// enough, since anyone can issue an asset with code XLM.
+			native = code == "XLM" && hasIssuer && issuer == ""
+		}
+		return assetInfo{code: code, issuer: issuer, native: native}, true
+	}
+
+	asset, ok := payload["asset"].(map[string]interface{})
+	if !ok {
+		return assetInfo{}, false
+	}
+
+	if isNestedNative(asset) {
+		return assetInfo{native: true}, true
+	}
+
+	issued, ok := asset["issuedAsset"].(map[string]interface{})
+	if !ok {
+		return assetInfo{}, false
+	}
+	code, ok := issued["assetCode"].(string)
+	if !ok {
+		return assetInfo{}, false
+	}
+	issuer, _ := issued["issuer"].(string)
+	return assetInfo{code: code, issuer: issuer}, true
+}
+
+// isNestedNative recognises the native markers of the older nested shape.
+// protojson renders the Stellar SDK's Asset.native field as a boolean; the
+// object and "type" spellings were already accepted and are kept.
+func isNestedNative(asset map[string]interface{}) bool {
+	switch native := asset["native"].(type) {
+	case bool:
+		if native {
 			return true
 		}
-		// Also check type field
-		if assetType, ok := asset["type"].(string); ok && assetType == "native" {
+	case map[string]interface{}:
+		if native != nil {
 			return true
 		}
-		return false
 	}
-
-	// No codes specified and not native-only means pass everything through
-	if len(codeSet) == 0 && !nativeOnly {
-		return true
-	}
-
-	// Check issued asset (protojson format: asset.issuedAsset.assetCode)
-	issuedAsset, ok := asset["issuedAsset"].(map[string]interface{})
-	if !ok {
-		return false
-	}
-
-	code, ok := issuedAsset["assetCode"].(string)
-	if !ok {
-		return false
-	}
-
-	if !codeSet[code] {
-		return false
-	}
-
-	// Optionally check issuer
-	if assetIssuer != "" {
-		issuer, ok := issuedAsset["issuer"].(string)
-		if !ok || issuer != assetIssuer {
-			return false
-		}
-	}
-
-	return true
+	assetType, _ := asset["type"].(string)
+	return assetType == "native"
 }

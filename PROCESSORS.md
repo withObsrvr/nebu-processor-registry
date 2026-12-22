@@ -509,7 +509,7 @@ token-transfer | time-window | json-file-sink
 
 ### usdc-filter
 
-Filter token transfer events for USDC only
+Filter token transfer events for USDC issued by Circle
 
 - **Version**: 1.0.0
 - **Language**: Go

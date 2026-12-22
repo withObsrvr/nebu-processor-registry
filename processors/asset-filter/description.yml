@@ -29,7 +29,7 @@ docs:
       asset-filter --code AQUA | \
       json-file-sink --out aqua-transfers.jsonl
 
-    # Filter for USDC (replaces usdc-filter)
+    # Filter for USDC from any issuer
     token-transfer --start-ledger 60200000 --end-ledger 60200100 | \
       asset-filter --code USDC
 
@@ -56,7 +56,7 @@ docs:
   extended_description: |
     # Asset Filter Transform Processor
 
-    A generalized asset filter that replaces the hardcoded usdc-filter. Filters
+    A generalized version of the hardcoded usdc-filter. Filters
     token transfer events by asset code, optionally narrowed by issuer address.
     Supports filtering for native XLM and multiple asset codes simultaneously.
 
@@ -97,14 +97,16 @@ docs:
 
     ## Comparison with usdc-filter
 
-    `asset-filter --code USDC` is functionally equivalent to `usdc-filter`.
+    `usdc-filter` keeps only transfers of USDC issued by Circle. `asset-filter --code USDC`
+    matches any issuer unless you add `--issuer`, and also keeps mint, burn and clawback
+    events.
 
     | Feature | usdc-filter | asset-filter |
     |---------|-------------|--------------|
     | USDC filtering | Yes | Yes (`--code USDC`) |
     | Any asset | No | Yes (`--code X`) |
     | Multiple assets | No | Yes (repeat `--code`) |
-    | Issuer filtering | No | Yes (`--issuer`) |
+    | Issuer filtering | Circle only | Yes (`--issuer`) |
     | Native XLM | No | Yes (`--native`) |
 
     ---
@@ -124,4 +126,4 @@ docs:
     1. **Pipeline Usage:** Use quiet mode (`-q`) when piping to other processors
     2. **Early Filtering:** Place early in pipeline to reduce downstream data volume
     3. **Issuer Verification:** Use `--issuer` in production to avoid matching rogue assets with the same code
-    4. **Migration:** Replace `usdc-filter` with `asset-filter --code USDC` for flexibility
+    4. **Migration:** When replacing `usdc-filter`, add `--issuer` to keep the issuer check
