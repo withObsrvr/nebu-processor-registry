@@ -68,15 +68,17 @@ docs:
 
     ## USDC Issuers
 
-    The filter matches USDC from the following issuers:
+    The filter matches by asset code only (`USDC`), not by issuer. Any asset with
+    code "USDC" passes through, whoever issued it.
+
+    For reference, these are the USDC issuers the filter does **not** check for:
 
     | Network | Issuer Address | Provider |
     |---------|----------------|----------|
     | Mainnet | `GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN` | Centre (Circle) |
     | Testnet | `GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5` | Test issuer |
 
-    The filter matches by asset code only (`USDC`), not by issuer. This means
-    any asset with code "USDC" will pass through, regardless of issuer.
+    To keep only one issuer, use `asset-filter --code USDC --issuer <address>` instead.
 
     ---
 
