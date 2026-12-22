@@ -1,7 +1,7 @@
 processor:
   name: usdc-filter
   type: transform
-  description: Filter token transfer events for USDC only
+  description: Filter token transfer events for USDC issued by Circle
   version: 1.0.0
   language: Go
   license: MIT
@@ -46,39 +46,36 @@ docs:
     # USDC Filter Transform Processor
 
     A simple transform processor that filters token transfer events to only pass
-    through USDC (USD Coin) transfers. Part of a composable Unix-style pipeline.
+    through transfers of USDC (USD Coin) issued by Circle. Part of a composable Unix-style pipeline.
 
     ---
 
     ## Input Requirements
 
-    This processor expects token-transfer events from stdin. It filters events
-    based on the asset code in the following event types:
+    This processor expects token-transfer events from stdin. It keeps an event
+    only when both of these match:
 
-    | Event Type | Field Checked |
-    |------------|---------------|
-    | Transfer | `transfer.assetCode == "USDC"` |
-    | Mint | `mint.assetCode == "USDC"` |
-    | Burn | `burn.assetCode == "USDC"` |
-    | Clawback | `clawback.assetCode == "USDC"` |
+    | Field | Required Value |
+    |-------|----------------|
+    | `transfer.assetCode` | `USDC` |
+    | `transfer.assetIssuer` | One of the [USDC issuers](#usdc-issuers) below |
 
-    **Note:** Fee events are filtered out (they are XLM-only).
+    **Note:** Only `transfer` events are kept. Mint, burn, clawback and fee events are
+    filtered out.
 
     ---
 
     ## USDC Issuers
 
-    The filter matches by asset code only (`USDC`), not by issuer. Any asset with
-    code "USDC" passes through, whoever issued it.
-
-    For reference, these are the USDC issuers the filter does **not** check for:
+    Anyone can issue a Stellar asset with code "USDC", so the filter also checks the
+    issuer. It accepts Circle's issuers on both networks:
 
     | Network | Issuer Address | Provider |
     |---------|----------------|----------|
-    | Mainnet | `GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN` | Centre (Circle) |
-    | Testnet | `GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5` | Test issuer |
+    | Mainnet | `GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN` | Circle |
+    | Testnet | `GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5` | Circle |
 
-    To keep only one issuer, use `asset-filter --code USDC --issuer <address>` instead.
+    To match USDC by code alone, or from another issuer, use `asset-filter`.
 
     ---
 
@@ -90,10 +87,11 @@ docs:
     **Input → Output Example:**
 
     ```
-    Input:  {"transfer": {"assetCode": "USDC", ...}, ...}  → Passed through
+    Input:  {"transfer": {"assetCode": "USDC", "assetIssuer": "GA5Z...KZVN", ...}, ...}  → Passed through
+    Input:  {"transfer": {"assetCode": "USDC", "assetIssuer": "<other>", ...}, ...}      → Filtered out
     Input:  {"transfer": {"assetCode": "XLM", ...}, ...}   → Filtered out
     Input:  {"transfer": {"assetCode": "AQUA", ...}, ...}  → Filtered out
-    Input:  {"mint": {"assetCode": "USDC", ...}, ...}      → Passed through
+    Input:  {"mint": {"assetCode": "USDC", ...}, ...}      → Filtered out
     Input:  {"fee": {"amount": "100"}, ...}                      → Filtered out
     ```
 
@@ -180,10 +178,9 @@ docs:
     This processor is equivalent to:
     ```bash
     token-transfer ... | jq -c 'select(
-      (.transfer.assetCode == "USDC") or
-      (.mint.assetCode == "USDC") or
-      (.burn.assetCode == "USDC") or
-      (.clawback.assetCode == "USDC")
+      .transfer.assetCode == "USDC" and
+      (.transfer.assetIssuer == "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN" or
+       .transfer.assetIssuer == "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5")
     )'
     ```
 
@@ -197,9 +194,8 @@ docs:
 
     ## Limitations
 
-    - Filters by asset code only, not by issuer
-    - Does not validate USDC issuer authenticity
-    - Fee events are always filtered out
+    - The accepted issuers are fixed (use asset-filter for others)
+    - Only transfer events are kept
     - Cannot filter for multiple assets (use jq for complex filters)
 
     ---

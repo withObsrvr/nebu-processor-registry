@@ -9,11 +9,36 @@ func TestFilterUSDC(t *testing.T) {
 		want  bool
 	}{
 		{
-			name: "flat USDC transfer passes",
+			name: "Circle mainnet USDC passes",
+			event: map[string]interface{}{
+				"transfer": map[string]interface{}{"assetCode": "USDC", "assetIssuer": "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN"},
+			},
+			want: true,
+		},
+		{
+			name: "Circle testnet USDC passes",
+			event: map[string]interface{}{
+				"transfer": map[string]interface{}{"assetCode": "USDC", "assetIssuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"},
+			},
+			want: true,
+		},
+		{
+			name: "USDC from another issuer is dropped",
+			event: map[string]interface{}{
+				"transfer": map[string]interface{}{"assetCode": "USDC", "assetIssuer": "GDQPT65VSMG7PRBUV2GHPANXGNMOAHMUSDMNIIWE5QIVERCOX36WFYXS"},
+			},
+		},
+		{
+			name: "USDC without an issuer is dropped",
 			event: map[string]interface{}{
 				"transfer": map[string]interface{}{"assetCode": "USDC"},
 			},
-			want: true,
+		},
+		{
+			name: "other code from a Circle issuer is dropped",
+			event: map[string]interface{}{
+				"transfer": map[string]interface{}{"assetCode": "EURC", "assetIssuer": "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN"},
+			},
 		},
 		{
 			name: "other asset is dropped",
